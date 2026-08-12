@@ -33,6 +33,42 @@ function getWindUnitSetting() {
   }
 }
 
+// "Strong wind warning" threshold slots - clean round numbers per unit
+// (roughly equivalent, same approach as the graph's per-unit mark tables)
+// rather than exact conversions of 30/35/40/45/50 km/h.
+var WARN_OPTIONS_KMH = [30, 35, 40, 45, 50];
+var WARN_OPTIONS_MPH = [19, 22, 25, 28, 31];
+var WARN_OPTIONS_MS  = [8, 10, 11, 13, 14];
+var WARN_OPTIONS_KTS = [16, 19, 22, 24, 27];
+
+function warnOptionsForUnit(unit) {
+  if (unit === 'mph') return WARN_OPTIONS_MPH;
+  if (unit === 'ms') return WARN_OPTIONS_MS;
+  if (unit === 'kts') return WARN_OPTIONS_KTS;
+  return WARN_OPTIONS_KMH;
+}
+
+// Stored as an index (0-4) into the option table, or -1 for "None" - this
+// keeps the setting unit-agnostic, so switching units later re-displays the
+// same slot using that unit's own clean numbers rather than losing meaning.
+function getWarnIndexSetting(key) {
+  try {
+    var v = parseInt(localStorage.getItem(key), 10);
+    return (v >= 0 && v <= 4) ? v : -1;
+  } catch (e) {
+    return -1;
+  }
+}
+
+// Resolves a stored index to an actual threshold value in the CURRENTLY
+// selected display unit - this is what gets sent to the watch, since the
+// wind values it receives are already in that same unit.
+function warnThresholdValue(key, unit) {
+  var idx = getWarnIndexSetting(key);
+  if (idx === -1) return -1;
+  return warnOptionsForUnit(unit)[idx];
+}
+
 // Open-Meteo is always requested in km/h (wind_speed_unit=kmh) regardless of
 // the user's display preference - conversion to mph/m/s/knots happens here,
 // once, so the watch never needs to know about units at all, just display
@@ -176,7 +212,10 @@ function fetchForecast(lat, lon, callback) {
 
 function runFetchAndSend(lat, lon) {
   var modelCode = (getWindModelSetting() === 'benelux') ? 1 : 0;
-  var unitCode = WIND_UNIT_CODES[getWindUnitSetting()];
+  var unit = getWindUnitSetting();
+  var unitCode = WIND_UNIT_CODES[unit];
+  var warnGustValue = warnThresholdValue('warn_gust_index', unit);
+  var warnHighValue = warnThresholdValue('warn_high_index', unit);
 
   var locationName = null;
   var forecastPayload = null;
@@ -193,7 +232,8 @@ function runFetchAndSend(lat, lon) {
     if (forecastPayload) {
       Pebble.sendAppMessage(
         { 'FORECAST_DATA': forecastPayload, 'LOCATION_NAME': locationName || 'Unknown location',
-          'WIND_UNIT': unitCode, 'MODEL_TYPE': modelCode },
+          'WIND_UNIT': unitCode, 'MODEL_TYPE': modelCode,
+          'WARN_GUST_THRESHOLD': warnGustValue, 'WARN_HIGH_THRESHOLD': warnHighValue },
         function() {}, function(e) { console.log('Send failed: ' + JSON.stringify(e)); }
       );
     } else {
@@ -212,7 +252,8 @@ function runFetchAndSend(lat, lon) {
     }
     Pebble.sendAppMessage(
       { 'FORECAST_DATA': forecastPayload, 'LOCATION_NAME': locationName || 'Unknown location',
-        'WIND_UNIT': unitCode, 'MODEL_TYPE': modelCode },
+        'WIND_UNIT': unitCode, 'MODEL_TYPE': modelCode,
+        'WARN_GUST_THRESHOLD': warnGustValue, 'WARN_HIGH_THRESHOLD': warnHighValue },
       function() { console.log('Forecast + location sent'); },
       function(e) { console.log('Send failed: ' + JSON.stringify(e)); }
     );
@@ -263,9 +304,26 @@ function fetchAndSend() {
 
 // --- Settings page (wind unit, and Global vs Benelux wind model) ---
 
+function buildWarnSelect(name, currentIndex, options, unitLabel) {
+  var html = '<select name="' + name + '">';
+  html += '<option value="-1"' + (currentIndex === -1 ? ' selected' : '') + '>None</option>';
+  for (var i = 0; i < options.length; i++) {
+    html += '<option value="' + i + '"' + (currentIndex === i ? ' selected' : '') + '>' +
+            options[i] + ' ' + unitLabel + '</option>';
+  }
+  html += '</select>';
+  return html;
+}
+
 function buildConfigHtml() {
   var currentModel = getWindModelSetting();
   var currentUnit = getWindUnitSetting();
+  var unitLabel = currentUnit === 'mph' ? 'mph' : currentUnit === 'ms' ? 'm/s' : currentUnit === 'kts' ? 'kts' : 'km/h';
+  var warnOptions = warnOptionsForUnit(currentUnit);
+  var gustIndex = getWarnIndexSetting('warn_gust_index');
+  var highIndex = getWarnIndexSetting('warn_high_index');
+  var highAltLabel = (currentModel === 'benelux') ? '100m wind' : '120m wind';
+
   var html = '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<style>' +
     ':root{--bg:#fff;--fg:#111;--sub:#666;--border:#ccc;--accent:#0a84ff;}' +
@@ -280,20 +338,22 @@ function buildConfigHtml() {
     'line-height:1.4;color:var(--fg);border:1px solid var(--border);border-radius:10px;}' +
     'label input{margin-top:3px;accent-color:var(--accent);}' +
     'small{color:var(--sub);display:block;font-size:13px;margin-top:2px;}' +
+    '.select-row{margin:0 0 12px;padding:12px;border:1px solid var(--border);border-radius:10px;}' +
+    '.select-row span{display:block;font-size:17px;margin-bottom:8px;}' +
+    '.select-row select{display:block;width:100%;font-size:16px;padding:10px;border-radius:8px;' +
+    'border:1px solid var(--border);background:var(--bg);color:var(--fg);}' +
     'button{margin-top:16px;padding:12px 24px;font-size:16px;width:100%;border:none;border-radius:8px;' +
     'background:var(--accent);color:#fff;}' +
     '</style></head><body>' +
-    '<h2>Wind Forecast Settings</h2>' +
+    '<h2>WindSock Settings</h2>' +
 
     '<h3>Wind speed unit</h3>' +
-    '<label><input type="radio" name="unit" value="kmh"' + (currentUnit === 'kmh' ? ' checked' : '') + '>' +
-    '<span>km/h<small>Default</small></span></label>' +
-    '<label><input type="radio" name="unit" value="mph"' + (currentUnit === 'mph' ? ' checked' : '') + '>' +
-    '<span>mph<small>Miles per hour</small></span></label>' +
-    '<label><input type="radio" name="unit" value="ms"' + (currentUnit === 'ms' ? ' checked' : '') + '>' +
-    '<span>m/s<small>Meters per second</small></span></label>' +
-    '<label><input type="radio" name="unit" value="kts"' + (currentUnit === 'kts' ? ' checked' : '') + '>' +
-    '<span>Knots<small>Nautical miles per hour</small></span></label>' +
+    '<div class="select-row"><select name="unit">' +
+    '<option value="kmh"' + (currentUnit === 'kmh' ? ' selected' : '') + '>km/h</option>' +
+    '<option value="mph"' + (currentUnit === 'mph' ? ' selected' : '') + '>mph</option>' +
+    '<option value="ms"' + (currentUnit === 'ms' ? ' selected' : '') + '>m/s</option>' +
+    '<option value="kts"' + (currentUnit === 'kts' ? ' selected' : '') + '>Knots</option>' +
+    '</select></div>' +
 
     '<h3>Wind model</h3>' +
     '<p class="intro">Choose the wind model below that best fits your location. Global is the default, KNMI is more accurate for Benelux</p>' +
@@ -302,11 +362,21 @@ function buildConfigHtml() {
     '<label><input type="radio" name="model" value="benelux"' + (currentModel === 'benelux' ? ' checked' : '') + '>' +
     '<span>Benelux (KNMI)<small>120m column will actually show 100m high wind</small></span></label>' +
 
+    '<h3>Strong wind warnings</h3>' +
+    '<p class="intro">Turn the Gusts or high-altitude wind readings red on the main and forecast screens once they pass a threshold you set.</p>' +
+    '<div class="select-row"><span>Gusts</span>' +
+    buildWarnSelect('warn_gust', gustIndex, warnOptions, unitLabel) + '</div>' +
+    '<div class="select-row"><span>' + highAltLabel + '</span>' +
+    buildWarnSelect('warn_high', highIndex, warnOptions, unitLabel) + '</div>' +
+
     '<button onclick="save()">Save</button>' +
     '<script>function save(){' +
-    'var unit=document.querySelector(\'input[name=unit]:checked\').value;' +
+    'var unit=document.querySelector(\'select[name=unit]\').value;' +
     'var model=document.querySelector(\'input[name=model]:checked\').value;' +
-    'document.location="pebblejs://close#"+encodeURIComponent(JSON.stringify({wind_unit:unit,wind_model:model}));' +
+    'var warnGust=document.querySelector(\'select[name=warn_gust]\').value;' +
+    'var warnHigh=document.querySelector(\'select[name=warn_high]\').value;' +
+    'document.location="pebblejs://close#"+encodeURIComponent(JSON.stringify(' +
+    '{wind_unit:unit,wind_model:model,warn_gust_index:warnGust,warn_high_index:warnHigh}));' +
     '}</script>' +
     '</body></html>';
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
@@ -325,6 +395,14 @@ Pebble.addEventListener('webviewclosed', function(e) {
     }
     if (settings.wind_unit === 'kmh' || settings.wind_unit === 'mph' || settings.wind_unit === 'ms' || settings.wind_unit === 'kts') {
       localStorage.setItem('wind_unit', settings.wind_unit);
+    }
+    var gustIdx = parseInt(settings.warn_gust_index, 10);
+    if (gustIdx >= -1 && gustIdx <= 4) {
+      localStorage.setItem('warn_gust_index', gustIdx);
+    }
+    var highIdx = parseInt(settings.warn_high_index, 10);
+    if (highIdx >= -1 && highIdx <= 4) {
+      localStorage.setItem('warn_high_index', highIdx);
     }
   } catch (err) {
     console.log('Config parse error: ' + err);

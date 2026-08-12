@@ -14,6 +14,15 @@ static const char *WIND_UNIT_SUFFIX[4] = {"km/h", "mph", "m/s", "kts"};
 // true 100m altitude). Only affects the "At Xm:" label text.
 static int s_model_type = 0;
 
+// "Strong wind warning" thresholds set by the user in the phone settings,
+// already in the current display unit. -1 means disabled ("None").
+static int s_warn_gust_threshold = -1;
+static int s_warn_high_threshold = -1;
+
+static bool exceeds_warning(int value, int threshold) {
+  return threshold >= 0 && value > threshold;
+}
+
 // Per-unit graph scale: {0, low grid mark, red-warning threshold, axis max}.
 // Roughly-equivalent round numbers per unit rather than exact conversions,
 // so the axis still reads cleanly regardless of which unit is selected.
@@ -29,7 +38,12 @@ static const int *current_graph_marks(void) {
   return GRAPH_MARKS_KMH;
 }
 
+// The graph's danger line/dot-coloring reflects the user's own Gusts
+// warning setting when they've set one, falling back to the built-in
+// per-unit default mark otherwise - so turning warnings off doesn't remove
+// a meaningful reference line from the graph.
 static int red_threshold(void) {
+  if (s_warn_gust_threshold >= 0) return s_warn_gust_threshold;
   return current_graph_marks()[2];
 }
 
@@ -208,6 +222,8 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
   Tuple *loc_tuple    = dict_find(iter, MESSAGE_KEY_LOCATION_NAME);
   Tuple *unit_tuple   = dict_find(iter, MESSAGE_KEY_WIND_UNIT);
   Tuple *model_tuple  = dict_find(iter, MESSAGE_KEY_MODEL_TYPE);
+  Tuple *warn_gust_tuple = dict_find(iter, MESSAGE_KEY_WARN_GUST_THRESHOLD);
+  Tuple *warn_high_tuple = dict_find(iter, MESSAGE_KEY_WARN_HIGH_THRESHOLD);
 
   if (loc_tuple) {
     strncpy(s_location_name, loc_tuple->value->cstring, sizeof(s_location_name) - 1);
@@ -226,6 +242,14 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
     if (m == 0 || m == 1) {
       s_model_type = m;
     }
+  }
+
+  if (warn_gust_tuple) {
+    s_warn_gust_threshold = (int)warn_gust_tuple->value->int32;
+  }
+
+  if (warn_high_tuple) {
+    s_warn_high_threshold = (int)warn_high_tuple->value->int32;
   }
 
   if (err_tuple) {
@@ -270,6 +294,19 @@ static const GPathInfo ARROW_PATH_MEDIUM = {
   .points = (GPoint[]) {{0, -15}, {10, 12}, {0, 4}, {-10, 12}}
 };
 
+// Larger, main-screen-only variants - the main arrow has its own dedicated
+// layer with more room than the forecast list's inline arrows, so it can
+// be inflated further without any shared-path clipping risk there.
+static const GPathInfo ARROW_PATH_MAIN_SMALL = {
+  .num_points = 4,
+  .points = (GPoint[]) {{0, -12}, {9, 10}, {0, 4}, {-9, 10}}
+};
+
+static const GPathInfo ARROW_PATH_MAIN_MEDIUM = {
+  .num_points = 4,
+  .points = (GPoint[]) {{0, -17}, {13, 14}, {0, 5}, {-13, 14}}
+};
+
 static void draw_wind_arrow_ex(GContext *ctx, GPoint center, int direction_degrees,
                                 const GPathInfo *path_info, GColor color) {
   GPath *path = gpath_create(path_info);
@@ -292,6 +329,14 @@ static void draw_wind_arrow_medium(GContext *ctx, GPoint center, int direction_d
   draw_wind_arrow_ex(ctx, center, direction_degrees, &ARROW_PATH_MEDIUM, color);
 }
 
+static void draw_wind_arrow_main_small(GContext *ctx, GPoint center, int direction_degrees, GColor color) {
+  draw_wind_arrow_ex(ctx, center, direction_degrees, &ARROW_PATH_MAIN_SMALL, color);
+}
+
+static void draw_wind_arrow_main_medium(GContext *ctx, GPoint center, int direction_degrees, GColor color) {
+  draw_wind_arrow_ex(ctx, center, direction_degrees, &ARROW_PATH_MAIN_MEDIUM, color);
+}
+
 // ---------------------------------------------------------------------
 // MAIN window
 // ---------------------------------------------------------------------
@@ -301,9 +346,9 @@ static void main_arrow_update_proc(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
   GPoint center = GPoint(bounds.size.w / 2, bounds.size.h / 2);
   if (bounds.size.w >= 36) {
-    draw_wind_arrow_medium(ctx, center, s_rows[0].dir, GColorBlack);
+    draw_wind_arrow_main_medium(ctx, center, s_rows[0].dir, GColorBlack);
   } else {
-    draw_wind_arrow_small(ctx, center, s_rows[0].dir, GColorBlack);
+    draw_wind_arrow_main_small(ctx, center, s_rows[0].dir, GColorBlack);
   }
 }
 
@@ -418,9 +463,9 @@ static void refresh_main_window(void) {
   text_layer_set_text(s_val_gusts_layer, s_val_gusts_buf);
   text_layer_set_text(s_val_100m_layer, s_val_100m_buf);
 
-  text_layer_set_text_color(s_val_10m_layer, color_for_value(now->wind10));
-  text_layer_set_text_color(s_val_gusts_layer, color_for_value(now->gusts));
-  text_layer_set_text_color(s_val_100m_layer, color_for_value(now->wind100));
+  text_layer_set_text_color(s_val_10m_layer, GColorBlack);
+  text_layer_set_text_color(s_val_gusts_layer, exceeds_warning(now->gusts, s_warn_gust_threshold) ? GColorDarkCandyAppleRed : GColorBlack);
+  text_layer_set_text_color(s_val_100m_layer, exceeds_warning(now->wind100, s_warn_high_threshold) ? GColorDarkCandyAppleRed : GColorBlack);
 
   text_layer_set_text(s_lbl_100m_layer, s_model_type == 1 ? "At 100m:" : "At 120m:");
 
@@ -588,10 +633,11 @@ static void forecast_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex 
   GFont value_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
 
   bool highlighted = menu_cell_layer_is_highlighted(cell_layer);
-  bool gust_warning = r->gusts > red_threshold();
+  bool row_warning = exceeds_warning(r->gusts, s_warn_gust_threshold) ||
+                      exceeds_warning(r->wind100, s_warn_high_threshold);
 
-  GColor bg_color = highlighted ? GColorBlack : (gust_warning ? GColorDarkCandyAppleRed : GColorWhite);
-  GColor fg_color = (highlighted || gust_warning) ? GColorWhite : GColorBlack;
+  GColor bg_color = highlighted ? GColorBlack : (row_warning ? GColorDarkCandyAppleRed : GColorWhite);
+  GColor fg_color = (highlighted || row_warning) ? GColorWhite : GColorBlack;
 
   // Explicit background fill - do not rely solely on the framework's
   // automatic highlight background, since we're fully custom-drawing this row.

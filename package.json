@@ -16,7 +16,9 @@
             "ERROR",
             "LOCATION_NAME",
             "WIND_UNIT",
-            "MODEL_TYPE"
+            "MODEL_TYPE",
+            "WARN_GUST_THRESHOLD",
+            "WARN_HIGH_THRESHOLD"
         ],
         "projectType": "native",
         "resources": {
@@ -61,5 +63,5 @@
             "watchface": false
         }
     },
-    "version": "1.6.0"
+    "version": "1.7.0"
 }
