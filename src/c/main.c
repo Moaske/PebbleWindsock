@@ -23,6 +23,27 @@ static bool exceeds_warning(int value, int threshold) {
   return threshold >= 0 && value > threshold;
 }
 
+// Dark mode: only the page background and the normal (black) text flip.
+// Warning reds stay as they were; the action bar gets its own dark variant.
+#define PERSIST_KEY_DARK_MODE 1
+static bool s_dark_mode = false;
+
+static GColor theme_bg(void) { return s_dark_mode ? GColorBlack : GColorWhite; }
+static GColor theme_fg(void) { return s_dark_mode ? GColorWhite : GColorBlack; }
+
+// Warning colour for text/lines. Colour watches: the usual dark red in both
+// themes. Black-and-white watches can't show red, so there it is simply the
+// normal text colour (otherwise it would vanish on a black background).
+static GColor warn_color(void) {
+#if defined(PBL_COLOR)
+  return GColorDarkCandyAppleRed;
+#else
+  return theme_fg();
+#endif
+}
+
+static void apply_theme(void);
+
 // Per-unit graph scale: {0, low grid mark, red-warning threshold, axis max}.
 // Roughly-equivalent round numbers per unit rather than exact conversions,
 // so the axis still reads cleanly regardless of which unit is selected.
@@ -75,6 +96,10 @@ static ActionBarLayer *s_action_bar;
 static GBitmap *s_icon_graph;
 static GBitmap *s_icon_list_forecast;
 static GBitmap *s_icon_refresh;
+// White versions of the same icons, for dark mode.
+static GBitmap *s_icon_graph_white;
+static GBitmap *s_icon_list_forecast_white;
+static GBitmap *s_icon_refresh_white;
 static Layer *s_location_layer;
 static GFont s_location_font;
 static int s_location_scroll_offset = 0;
@@ -99,7 +124,7 @@ static Layer *s_graph_layer;
 static TextLayer *s_graph_status_layer;
 
 static GColor color_for_value(int value) {
-  return value > red_threshold() ? GColorDarkCandyAppleRed : GColorBlack;
+  return value > red_threshold() ? warn_color() : theme_fg();
 }
 
 static void refresh_main_window(void);
@@ -107,7 +132,9 @@ static void update_all_status_displays(void);
 static void trigger_location_scroll(void);
 
 static AppTimer *s_timeout_timer;
-#define FORECAST_TIMEOUT_MS 25000
+// Long enough for the phone to try the OpenMeteo plugin first and then fall
+// back to GPS + a direct Open-Meteo request.
+#define FORECAST_TIMEOUT_MS 40000
 
 static void cancel_timeout_timer(void) {
   if (s_timeout_timer) {
@@ -215,8 +242,6 @@ static void update_all_status_displays(void) {
 }
 
 static void inbox_received_handler(DictionaryIterator *iter, void *context) {
-  cancel_timeout_timer();
-
   Tuple *err_tuple    = dict_find(iter, MESSAGE_KEY_ERROR);
   Tuple *data_tuple   = dict_find(iter, MESSAGE_KEY_FORECAST_DATA);
   Tuple *loc_tuple    = dict_find(iter, MESSAGE_KEY_LOCATION_NAME);
@@ -224,6 +249,22 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
   Tuple *model_tuple  = dict_find(iter, MESSAGE_KEY_MODEL_TYPE);
   Tuple *warn_gust_tuple = dict_find(iter, MESSAGE_KEY_WARN_GUST_THRESHOLD);
   Tuple *warn_high_tuple = dict_find(iter, MESSAGE_KEY_WARN_HIGH_THRESHOLD);
+  Tuple *dark_tuple   = dict_find(iter, MESSAGE_KEY_DARK_MODE);
+
+  // A settings-only message (theme change) must not cancel a fetch that is
+  // still in flight, so only a real result stops the timeout.
+  if (err_tuple || data_tuple) {
+    cancel_timeout_timer();
+  }
+
+  if (dark_tuple) {
+    bool dark = dark_tuple->value->int32 != 0;
+    if (dark != s_dark_mode) {
+      s_dark_mode = dark;
+      persist_write_bool(PERSIST_KEY_DARK_MODE, dark);
+      apply_theme();
+    }
+  }
 
   if (loc_tuple) {
     strncpy(s_location_name, loc_tuple->value->cstring, sizeof(s_location_name) - 1);
@@ -346,15 +387,15 @@ static void main_arrow_update_proc(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
   GPoint center = GPoint(bounds.size.w / 2, bounds.size.h / 2);
   if (bounds.size.w >= 36) {
-    draw_wind_arrow_main_medium(ctx, center, s_rows[0].dir, GColorBlack);
+    draw_wind_arrow_main_medium(ctx, center, s_rows[0].dir, theme_fg());
   } else {
-    draw_wind_arrow_main_small(ctx, center, s_rows[0].dir, GColorBlack);
+    draw_wind_arrow_main_small(ctx, center, s_rows[0].dir, theme_fg());
   }
 }
 
 static void location_layer_update_proc(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
-  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_context_set_text_color(ctx, theme_fg());
   // Text is drawn into a much wider box than the layer itself; Pebble clips
   // all drawing to the layer's own bounds automatically, so shifting the
   // box left (negative x) progressively reveals more of the tail end while
@@ -463,9 +504,9 @@ static void refresh_main_window(void) {
   text_layer_set_text(s_val_gusts_layer, s_val_gusts_buf);
   text_layer_set_text(s_val_100m_layer, s_val_100m_buf);
 
-  text_layer_set_text_color(s_val_10m_layer, GColorBlack);
-  text_layer_set_text_color(s_val_gusts_layer, exceeds_warning(now->gusts, s_warn_gust_threshold) ? GColorDarkCandyAppleRed : GColorBlack);
-  text_layer_set_text_color(s_val_100m_layer, exceeds_warning(now->wind100, s_warn_high_threshold) ? GColorDarkCandyAppleRed : GColorBlack);
+  text_layer_set_text_color(s_val_10m_layer, theme_fg());
+  text_layer_set_text_color(s_val_gusts_layer, exceeds_warning(now->gusts, s_warn_gust_threshold) ? warn_color() : theme_fg());
+  text_layer_set_text_color(s_val_100m_layer, exceeds_warning(now->wind100, s_warn_high_threshold) ? warn_color() : theme_fg());
 
   text_layer_set_text(s_lbl_100m_layer, s_model_type == 1 ? "At 100m:" : "At 120m:");
 
@@ -498,16 +539,15 @@ static void main_window_load(Window *window) {
 
   s_action_bar = action_bar_layer_create();
   action_bar_layer_add_to_window(s_action_bar, window);
-  action_bar_layer_set_background_color(s_action_bar, GColorLightGray);
   action_bar_layer_set_click_config_provider(s_action_bar, main_click_config_provider);
 
   s_icon_graph = gbitmap_create_with_resource(RESOURCE_ID_GRAPH);
   s_icon_list_forecast = gbitmap_create_with_resource(RESOURCE_ID_LIST_FORECAST);
   s_icon_refresh = gbitmap_create_with_resource(RESOURCE_ID_REFRESH);
-
-  action_bar_layer_set_icon(s_action_bar, BUTTON_ID_UP, s_icon_graph);
-  action_bar_layer_set_icon(s_action_bar, BUTTON_ID_DOWN, s_icon_list_forecast);
-  action_bar_layer_set_icon(s_action_bar, BUTTON_ID_SELECT, s_icon_refresh);
+  s_icon_graph_white = gbitmap_create_with_resource(RESOURCE_ID_GRAPH_WHITE);
+  s_icon_list_forecast_white = gbitmap_create_with_resource(RESOURCE_ID_LIST_FORECAST_WHITE);
+  s_icon_refresh_white = gbitmap_create_with_resource(RESOURCE_ID_REFRESH_WHITE);
+  // Bar colour and which icon set to show are set by apply_theme().
 
   // Fonts stay at (or very close to) their original sizes - the built-in
   // font ladder doesn't offer a clean 10-20% step, so compact screens keep
@@ -534,12 +574,23 @@ static void main_window_load(Window *window) {
   int row1_h = arrow_size > label_h ? arrow_size : label_h;
   int label_y_offset = row1_h - label_h; // align label to bottom within the taller row
 
-  s_lbl_10m_layer = text_layer_create(GRect(4, y + label_y_offset, content_width - arrow_size - 12, label_h));
+  // The label layer spans the whole row (so the text can never wrap); the
+  // arrow is drawn on top of it, centred in the free space between the end
+  // of the label and the action bar.
+  s_lbl_10m_layer = text_layer_create(GRect(4, y + label_y_offset, content_width - 8, label_h));
   text_layer_set_font(s_lbl_10m_layer, font_label);
   text_layer_set_text(s_lbl_10m_layer, "At 10m:");
   layer_add_child(window_layer, text_layer_get_layer(s_lbl_10m_layer));
 
-  s_main_arrow_layer = layer_create(GRect(content_width - arrow_size - 4, y, arrow_size, arrow_size));
+  int label_w = graphics_text_layout_get_content_size(
+      "At 10m:", font_label, GRect(0, 0, 200, label_h + 10),
+      GTextOverflowModeFill, GTextAlignmentLeft).w;
+  // Centre of the free space between the end of the "At 10m:" label and the
+  // start of the action bar (= right edge of the content area).
+  int free_left = 4 + label_w;
+  int arrow_x = (free_left + content_width) / 2 - arrow_size / 2;
+
+  s_main_arrow_layer = layer_create(GRect(arrow_x, y, arrow_size, arrow_size));
   layer_set_update_proc(s_main_arrow_layer, main_arrow_update_proc);
   layer_add_child(window_layer, s_main_arrow_layer);
   y += row1_h;
@@ -579,7 +630,7 @@ static void main_window_load(Window *window) {
   text_layer_set_text(s_main_status_layer, s_status_text);
   layer_add_child(window_layer, text_layer_get_layer(s_main_status_layer));
 
-  refresh_main_window();
+  apply_theme(); // also refreshes the main window
   trigger_location_scroll();
 }
 
@@ -596,6 +647,9 @@ static void main_window_unload(Window *window) {
   gbitmap_destroy(s_icon_graph);
   gbitmap_destroy(s_icon_list_forecast);
   gbitmap_destroy(s_icon_refresh);
+  gbitmap_destroy(s_icon_graph_white);
+  gbitmap_destroy(s_icon_list_forecast_white);
+  gbitmap_destroy(s_icon_refresh_white);
   layer_destroy(s_location_layer);
   text_layer_destroy(s_lbl_10m_layer);
   text_layer_destroy(s_val_10m_layer);
@@ -636,8 +690,22 @@ static void forecast_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex 
   bool row_warning = exceeds_warning(r->gusts, s_warn_gust_threshold) ||
                       exceeds_warning(r->wind100, s_warn_high_threshold);
 
-  GColor bg_color = highlighted ? GColorBlack : (row_warning ? GColorDarkCandyAppleRed : GColorWhite);
-  GColor fg_color = (highlighted || row_warning) ? GColorWhite : GColorBlack;
+  GColor bg_color, fg_color;
+  if (highlighted) {
+    bg_color = theme_fg();
+    fg_color = theme_bg();
+  } else if (row_warning) {
+#if defined(PBL_COLOR)
+    bg_color = GColorDarkCandyAppleRed;
+    fg_color = GColorWhite;
+#else
+    bg_color = theme_fg(); // no red on B&W: inverted row instead
+    fg_color = theme_bg();
+#endif
+  } else {
+    bg_color = theme_bg();
+    fg_color = theme_fg();
+  }
 
   // Explicit background fill - do not rely solely on the framework's
   // automatic highlight background, since we're fully custom-drawing this row.
@@ -734,7 +802,6 @@ static void forecast_window_load(Window *window) {
     .draw_row = forecast_draw_row,
   });
   menu_layer_set_click_config_onto_window(s_menu_layer, window);
-  menu_layer_set_highlight_colors(s_menu_layer, GColorBlack, GColorWhite);
   layer_add_child(window_layer, menu_layer_get_layer(s_menu_layer));
   layer_set_hidden(menu_layer_get_layer(s_menu_layer), !s_has_data);
 
@@ -744,6 +811,8 @@ static void forecast_window_load(Window *window) {
   text_layer_set_text(s_forecast_status_layer, s_has_data ? "" : s_status_text);
   layer_set_hidden(text_layer_get_layer(s_forecast_status_layer), s_has_data);
   layer_add_child(window_layer, text_layer_get_layer(s_forecast_status_layer));
+
+  apply_theme();
 }
 
 static void forecast_window_unload(Window *window) {
@@ -808,7 +877,7 @@ static void graph_update_proc(Layer *layer, GContext *ctx) {
   // they don't collide - narrower (compact) screens skip more aggressively.
   int hour_label_step = compact ? 3 : 2;
 
-  graphics_context_set_stroke_color(ctx, GColorBlack);
+  graphics_context_set_stroke_color(ctx, theme_fg());
   graphics_draw_line(ctx, GPoint(origin_x, margin_top), GPoint(origin_x, origin_y));
   graphics_draw_line(ctx, GPoint(origin_x, origin_y), GPoint(origin_x + plot_w, origin_y));
 
@@ -816,13 +885,14 @@ static void graph_update_proc(Layer *layer, GContext *ctx) {
   int y_max = graph_y_max();
   for (int i = 0; i < 4; i++) {
     int y = origin_y - (marks[i] * plot_h) / y_max;
-    GColor c = (marks[i] == red_threshold()) ? GColorDarkCandyAppleRed : GColorLightGray;
+    GColor grid = s_dark_mode ? GColorDarkGray : GColorLightGray;
+    GColor c = (marks[i] == red_threshold()) ? warn_color() : grid;
     graphics_context_set_stroke_color(ctx, c);
     graphics_draw_line(ctx, GPoint(origin_x, y), GPoint(origin_x + plot_w, y));
 
     char buf[4];
     snprintf(buf, sizeof(buf), "%d", marks[i]);
-    graphics_context_set_text_color(ctx, GColorBlack);
+    graphics_context_set_text_color(ctx, theme_fg());
     graphics_draw_text(ctx, buf, label_font,
                         GRect(0, y - label_half_h, margin_left - 4, hour_label_h),
                         GTextOverflowModeFill, GTextAlignmentRight, NULL);
@@ -850,15 +920,15 @@ static void graph_update_proc(Layer *layer, GContext *ctx) {
       GPoint p100 = GPoint(x, origin_y - (val100 * plot_h) / y_max);
 
       if (i > 0) {
-        graphics_context_set_stroke_color(ctx, GColorBlack);
+        graphics_context_set_stroke_color(ctx, theme_fg());
         graphics_context_set_stroke_width(ctx, 2);
         graphics_draw_line(ctx, prev10, p10);
 
-        graphics_context_set_stroke_color(ctx, GColorDarkCandyAppleRed);
+        graphics_context_set_stroke_color(ctx, warn_color());
         graphics_context_set_stroke_width(ctx, 3);
         draw_dashed_line(ctx, prev_gust, pgust, 2);
 
-        graphics_context_set_fill_color(ctx, GColorBlack);
+        graphics_context_set_fill_color(ctx, theme_fg());
         draw_dotted_line(ctx, prev_100, p100, 5);
       }
 
@@ -868,7 +938,7 @@ static void graph_update_proc(Layer *layer, GContext *ctx) {
       if (i % hour_label_step == 0 || i == points - 1) {
         char hbuf[4];
         snprintf(hbuf, sizeof(hbuf), "%02d", s_rows[i].hour);
-        graphics_context_set_text_color(ctx, GColorBlack);
+        graphics_context_set_text_color(ctx, theme_fg());
         graphics_draw_text(ctx, hbuf, label_font,
                             GRect(x - hour_half_w, origin_y + 4, hour_w, hour_label_h),
                             GTextOverflowModeFill, GTextAlignmentCenter, NULL);
@@ -881,8 +951,9 @@ static void graph_update_proc(Layer *layer, GContext *ctx) {
   }
 
   // Legend line at the very bottom explaining which line style is which.
-  graphics_context_set_text_color(ctx, GColorBlack);
-  graphics_draw_text(ctx, "10m—— Gusts--- 120m……", legend_font,
+  graphics_context_set_text_color(ctx, theme_fg());
+  // Legend altitude follows the model, like the "At Xm:" label on the main screen.
+  graphics_draw_text(ctx, s_model_type == 1 ? "10m—— Gusts--- 100m……" : "10m—— Gusts--- 120m……", legend_font,
                       GRect(0, bounds.size.h - legend_h, bounds.size.w, legend_h),
                       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
@@ -903,6 +974,8 @@ static void graph_window_load(Window *window) {
   text_layer_set_text(s_graph_status_layer, s_has_data ? "" : s_status_text);
   layer_set_hidden(text_layer_get_layer(s_graph_status_layer), s_has_data);
   layer_add_child(window_layer, text_layer_get_layer(s_graph_status_layer));
+
+  apply_theme();
 }
 
 static void graph_window_unload(Window *window) {
@@ -913,10 +986,71 @@ static void graph_window_unload(Window *window) {
 }
 
 // ---------------------------------------------------------------------
+// Theme (light / dark) - applied to every window that currently exists
+// ---------------------------------------------------------------------
+
+static void style_text_layer(TextLayer *layer) {
+  if (!layer) return;
+  text_layer_set_background_color(layer, GColorClear);
+  text_layer_set_text_color(layer, theme_fg());
+}
+
+static void apply_theme(void) {
+  GColor bg = theme_bg();
+  GColor fg = theme_fg();
+
+  if (s_main_window)     window_set_background_color(s_main_window, bg);
+  if (s_forecast_window) window_set_background_color(s_forecast_window, bg);
+  if (s_graph_window)    window_set_background_color(s_graph_window, bg);
+
+  if (s_location_layer) { // main window is loaded
+    style_text_layer(s_lbl_10m_layer);
+    style_text_layer(s_val_10m_layer);
+    style_text_layer(s_lbl_gusts_layer);
+    style_text_layer(s_val_gusts_layer);
+    style_text_layer(s_lbl_100m_layer);
+    style_text_layer(s_val_100m_layer);
+    style_text_layer(s_main_status_layer);
+    refresh_main_window(); // re-applies warning colours to the values
+    if (s_main_arrow_layer) layer_mark_dirty(s_main_arrow_layer);
+
+    // Action bar: light grey with black icons, or (dark mode) one step lighter
+    // than black (neutral dark grey, no colour tint) with white icons so it still reads as a separate strip.
+    // Black-and-white watches can only show black here.
+#if defined(PBL_COLOR)
+    GColor bar_bg = s_dark_mode ? GColorDarkGray : GColorLightGray;
+#else
+    GColor bar_bg = s_dark_mode ? GColorBlack : GColorLightGray;
+#endif
+    action_bar_layer_set_background_color(s_action_bar, bar_bg);
+    action_bar_layer_set_icon(s_action_bar, BUTTON_ID_UP,
+                              s_dark_mode ? s_icon_graph_white : s_icon_graph);
+    action_bar_layer_set_icon(s_action_bar, BUTTON_ID_DOWN,
+                              s_dark_mode ? s_icon_list_forecast_white : s_icon_list_forecast);
+    action_bar_layer_set_icon(s_action_bar, BUTTON_ID_SELECT,
+                              s_dark_mode ? s_icon_refresh_white : s_icon_refresh);
+  }
+
+  if (s_menu_layer) {
+    menu_layer_set_normal_colors(s_menu_layer, bg, fg);
+    menu_layer_set_highlight_colors(s_menu_layer, fg, bg);
+    style_text_layer(s_forecast_status_layer);
+    menu_layer_reload_data(s_menu_layer);
+  }
+
+  if (s_graph_layer) {
+    style_text_layer(s_graph_status_layer);
+    layer_mark_dirty(s_graph_layer);
+  }
+}
+
+// ---------------------------------------------------------------------
 // App init
 // ---------------------------------------------------------------------
 
 static void init(void) {
+  s_dark_mode = persist_exists(PERSIST_KEY_DARK_MODE) ? persist_read_bool(PERSIST_KEY_DARK_MODE) : false;
+
   s_main_window = window_create();
   window_set_window_handlers(s_main_window, (WindowHandlers) {
     .load = main_window_load,
@@ -943,6 +1077,8 @@ static void init(void) {
   app_message_register_inbox_dropped(inbox_dropped_handler);
   app_message_register_outbox_failed(outbox_failed_handler);
   app_message_open(app_message_inbox_size_maximum(), app_message_outbox_size_maximum());
+
+  apply_theme(); // window backgrounds, before anything is shown
 
   window_stack_push(s_main_window, true);
   request_forecast();

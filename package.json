@@ -1,6 +1,8 @@
 {
     "author": "moaskefoto@gmail.com",
-    "dependencies": {},
+    "dependencies": {
+        "@rebble/clay": "^1.1.0"
+    },
     "keywords": [],
     "name": "windsock",
     "pebble": {
@@ -10,6 +12,7 @@
         ],
         "displayName": "WindSock",
         "enableMultiJS": true,
+        "manifestVersion": 2,
         "messageKeys": [
             "REQUEST",
             "FORECAST_DATA",
@@ -18,21 +21,21 @@
             "WIND_UNIT",
             "MODEL_TYPE",
             "WARN_GUST_THRESHOLD",
-            "WARN_HIGH_THRESHOLD"
+            "WARN_HIGH_THRESHOLD",
+            "DARK_MODE"
         ],
         "projectType": "native",
         "resources": {
             "media": [
                 {
-                    "file": "images/windsock_app_icon.png",
-                    "menuIcon": true,
-                    "name": "WINDSOCK_APP_ICON",
+                    "file": "images/graph.png",
+                    "name": "GRAPH",
                     "targetPlatforms": null,
                     "type": "bitmap"
                 },
                 {
-                    "file": "images/graph.png",
-                    "name": "GRAPH",
+                    "file": "images/list_forecast.png",
+                    "name": "LIST_FORECAST",
                     "targetPlatforms": null,
                     "type": "bitmap"
                 },
@@ -43,8 +46,27 @@
                     "type": "bitmap"
                 },
                 {
-                    "file": "images/list_forecast.png",
-                    "name": "LIST_FORECAST",
+                    "file": "images/windsock_app_icon.png",
+                    "menuIcon": true,
+                    "name": "WINDSOCK_APP_ICON",
+                    "targetPlatforms": null,
+                    "type": "bitmap"
+                },
+                {
+                    "file": "images/list_forecast_white.png",
+                    "name": "LIST_FORECAST_WHITE",
+                    "targetPlatforms": null,
+                    "type": "bitmap"
+                },
+                {
+                    "file": "images/refresh_white.png",
+                    "name": "REFRESH_WHITE",
+                    "targetPlatforms": null,
+                    "type": "bitmap"
+                },
+                {
+                    "file": "images/graph_white.png",
+                    "name": "GRAPH_WHITE",
                     "targetPlatforms": null,
                     "type": "bitmap"
                 }
@@ -58,10 +80,15 @@
             "emery",
             "flint"
         ],
+        "usesPermissions": [
+            "Internet",
+            "Location",
+            "Timeline"
+        ],
         "uuid": "169d9b9a-4937-4cd8-b848-f6af8e002654",
         "watchapp": {
             "watchface": false
         }
     },
-    "version": "1.7.0"
+    "version": "2.0.0"
 }
