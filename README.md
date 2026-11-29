@@ -36,7 +36,7 @@ With the direct options the location name is looked up with a BigDataCloud call.
 
 ## Phone settings
 
-<img src="https://github.com/Moaske/PebbleWindsock/blob/main/docs/phone_settings.png" width="320">
+<img src="https://github.com/Moaske/PebbleWindsock/blob/main/docs/phone_settings.png" width="320">&nbsp;&nbsp;&nbsp;<img src="https://github.com/Moaske/PebbleWindsock/blob/main/docs/phone_settings2.png" width="320">
 
 The settings page is built with [Clay](https://github.com/pebble/clay) and has these sections:
 
