@@ -427,8 +427,7 @@ static void location_scroll_timer_callback(void *data) {
 
 // Starts a single scroll-right-then-back cycle revealing the full location
 // name once, then resets to the normal (possibly clipped) resting position.
-// Callable both automatically after a fresh fetch and independently (e.g.
-// from a touch tap) without needing a data refresh.
+// Called automatically after a fresh fetch.
 static void trigger_location_scroll(void) {
   if (!s_location_layer) return;
 
@@ -453,33 +452,6 @@ static void trigger_location_scroll(void) {
 
   s_location_scroll_forward = true;
   s_location_scroll_timer = app_timer_register(LOCATION_SCROLL_STEP_MS, location_scroll_timer_callback, NULL);
-}
-
-#if defined(PBL_TOUCH)
-static void main_touch_handler(const TouchEvent *event, void *context) {
-  if (event->type != TouchEvent_Touchdown) return;
-  if (!s_location_layer) return;
-
-  GRect frame = layer_get_frame(s_location_layer);
-  GPoint p = GPoint(event->x, event->y);
-  if (grect_contains_point(&frame, &p)) {
-    trigger_location_scroll();
-  }
-}
-#endif
-
-static void main_window_appear(Window *window) {
-#if defined(PBL_TOUCH)
-  if (touch_service_is_enabled()) {
-    touch_service_subscribe(main_touch_handler, NULL);
-  }
-#endif
-}
-
-static void main_window_disappear(Window *window) {
-#if defined(PBL_TOUCH)
-  touch_service_unsubscribe();
-#endif
 }
 
 static void refresh_main_window(void) {
@@ -639,9 +611,6 @@ static void main_window_unload(Window *window) {
     app_timer_cancel(s_location_scroll_timer);
     s_location_scroll_timer = NULL;
   }
-#if defined(PBL_TOUCH)
-  touch_service_unsubscribe();
-#endif
 
   action_bar_layer_destroy(s_action_bar);
   gbitmap_destroy(s_icon_graph);
@@ -747,49 +716,6 @@ static void forecast_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex 
   }
 }
 
-#if defined(PBL_TOUCH)
-static int s_forecast_touch_start_y;
-static GPoint s_forecast_touch_start_offset;
-static bool s_forecast_touch_dragging = false;
-
-static void forecast_touch_handler(const TouchEvent *event, void *context) {
-  if (!s_menu_layer) return;
-  ScrollLayer *scroll_layer = menu_layer_get_scroll_layer(s_menu_layer);
-
-  switch (event->type) {
-    case TouchEvent_Touchdown:
-      s_forecast_touch_start_y = event->y;
-      s_forecast_touch_start_offset = scroll_layer_get_content_offset(scroll_layer);
-      s_forecast_touch_dragging = true;
-      break;
-    case TouchEvent_PositionUpdate:
-      if (s_forecast_touch_dragging) {
-        int delta = event->y - s_forecast_touch_start_y;
-        GPoint new_offset = GPoint(s_forecast_touch_start_offset.x, s_forecast_touch_start_offset.y + delta);
-        scroll_layer_set_content_offset(scroll_layer, new_offset, false);
-      }
-      break;
-    case TouchEvent_Liftoff:
-      s_forecast_touch_dragging = false;
-      break;
-  }
-}
-#endif
-
-static void forecast_window_appear(Window *window) {
-#if defined(PBL_TOUCH)
-  if (touch_service_is_enabled()) {
-    touch_service_subscribe(forecast_touch_handler, NULL);
-  }
-#endif
-}
-
-static void forecast_window_disappear(Window *window) {
-#if defined(PBL_TOUCH)
-  touch_service_unsubscribe();
-#endif
-}
-
 static void forecast_window_load(Window *window) {
   Layer *window_layer = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(window_layer);
@@ -816,9 +742,6 @@ static void forecast_window_load(Window *window) {
 }
 
 static void forecast_window_unload(Window *window) {
-#if defined(PBL_TOUCH)
-  touch_service_unsubscribe();
-#endif
   menu_layer_destroy(s_menu_layer);
   text_layer_destroy(s_forecast_status_layer);
   s_menu_layer = NULL;
@@ -1049,22 +972,25 @@ static void apply_theme(void) {
 // ---------------------------------------------------------------------
 
 static void init(void) {
+#if defined(PBL_TOUCH)
+  // One line for all touch support (PebbleOS 4.33+): the system's touch bridge
+  // turns taps and swipes into the button clicks the app already handles -
+  // action bar taps, swipe-scrolling of the forecast, and so on.
+  app_touch_navigation_enable(true);
+#endif
+
   s_dark_mode = persist_exists(PERSIST_KEY_DARK_MODE) ? persist_read_bool(PERSIST_KEY_DARK_MODE) : false;
 
   s_main_window = window_create();
   window_set_window_handlers(s_main_window, (WindowHandlers) {
     .load = main_window_load,
     .unload = main_window_unload,
-    .appear = main_window_appear,
-    .disappear = main_window_disappear,
   });
 
   s_forecast_window = window_create();
   window_set_window_handlers(s_forecast_window, (WindowHandlers) {
     .load = forecast_window_load,
     .unload = forecast_window_unload,
-    .appear = forecast_window_appear,
-    .disappear = forecast_window_disappear,
   });
 
   s_graph_window = window_create();
